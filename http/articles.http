@@ -1,0 +1,135 @@
+### Inkwell: Article endpoints
+# IntelliJ HTTP Client format. Run all requests from the terminal: ijhttp http/articles.http
+# (or, in IntelliJ Ultimate, click the ▶ gutter icon next to a request).
+# Start the app first: ./gradlew bootRun  (Docker Desktop must be running).
+# Run "Create an article" first; it saves the new id as {{articleId}} for the requests below.
+# Each request asserts its expected status; ijhttp reports any that fail.
+
+@host = http://localhost:8080
+
+### Health check
+GET {{host}}/actuator/health
+
+> {%
+    client.test("200 and UP", () => {
+        client.assert(response.status === 200, "Expected 200 but got " + response.status);
+        client.assert(response.body.status === "UP", "Expected status UP");
+    });
+%}
+
+### List articles
+GET {{host}}/api/articles
+
+> {%
+    client.test("200 with a JSON array", () => {
+        client.assert(response.status === 200, "Expected 200 but got " + response.status);
+        client.assert(Array.isArray(response.body), "Expected a JSON array");
+    });
+%}
+
+### Create an article
+POST {{host}}/api/articles
+Content-Type: application/json
+
+{
+  "title": "Hello, Inkwell",
+  "body": "The first article."
+}
+
+> {%
+    client.global.set("articleId", response.body.id);
+    client.log("articleId = " + response.body.id + ", Location = " + response.headers.valueOf("Location"));
+    client.test("201 with Location header and timestamps", () => {
+        client.assert(response.status === 201, "Expected 201 but got " + response.status);
+        const location = response.headers.valueOf("Location");
+        client.assert(location && location.endsWith("/api/articles/" + response.body.id), "Bad Location: " + location);
+        client.assert(response.body.createdAt, "Expected createdAt");
+        client.assert(response.body.createdAt === response.body.updatedAt, "Expected createdAt == updatedAt on create");
+    });
+%}
+
+### Create with invalid data
+POST {{host}}/api/articles
+Content-Type: application/json
+
+{
+  "title": "",
+  "body": ""
+}
+
+> {%
+    client.test("400 for blank fields", () => {
+        client.assert(response.status === 400, "Expected 400 but got " + response.status);
+    });
+%}
+
+### Get the article
+GET {{host}}/api/articles/{{articleId}}
+
+> {%
+    client.test("200 with the created article", () => {
+        client.assert(response.status === 200, "Expected 200 but got " + response.status);
+        client.assert(response.body.title === "Hello, Inkwell", "Unexpected title: " + response.body.title);
+    });
+%}
+
+### Get a missing article
+GET {{host}}/api/articles/999999
+
+> {%
+    client.test("404 for a missing article", () => {
+        client.assert(response.status === 404, "Expected 404 but got " + response.status);
+    });
+%}
+
+### Update the article
+PUT {{host}}/api/articles/{{articleId}}
+Content-Type: application/json
+
+{
+  "title": "Hello, Inkwell (edited)",
+  "body": "The first article, revised."
+}
+
+> {%
+    client.test("200 with updated fields, createdAt kept", () => {
+        client.assert(response.status === 200, "Expected 200 but got " + response.status);
+        client.assert(response.body.title === "Hello, Inkwell (edited)", "Title not updated");
+        client.assert(response.body.updatedAt !== response.body.createdAt
+            && Date.parse(response.body.updatedAt) >= Date.parse(response.body.createdAt),
+            "Expected updatedAt after createdAt");
+    });
+%}
+
+### Update a missing article
+PUT {{host}}/api/articles/999999
+Content-Type: application/json
+
+{
+  "title": "Nobody home",
+  "body": "This article does not exist."
+}
+
+> {%
+    client.test("404 for a missing article", () => {
+        client.assert(response.status === 404, "Expected 404 but got " + response.status);
+    });
+%}
+
+### Delete the article
+DELETE {{host}}/api/articles/{{articleId}}
+
+> {%
+    client.test("204 No Content", () => {
+        client.assert(response.status === 204, "Expected 204 but got " + response.status);
+    });
+%}
+
+### Delete it again
+DELETE {{host}}/api/articles/{{articleId}}
+
+> {%
+    client.test("404 after deletion", () => {
+        client.assert(response.status === 404, "Expected 404 but got " + response.status);
+    });
+%}
