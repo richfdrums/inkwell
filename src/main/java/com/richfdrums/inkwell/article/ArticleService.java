@@ -1,12 +1,14 @@
 package com.richfdrums.inkwell.article;
 
-import org.springframework.stereotype.Service;
-
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
+
+import com.richfdrums.inkwell.web.PageResponse;
+import org.springframework.stereotype.Service;
 
 @Service
 class ArticleService {
@@ -14,10 +16,18 @@ class ArticleService {
     private final ConcurrentMap<Long, Article> articles = new ConcurrentHashMap<>();
     private final AtomicLong nextId = new AtomicLong(1);
 
-    List<ArticleResponse> findAll() {
-        return articles.values().stream()
+    PageResponse<ArticleResponse> findAll(int page, int size) {
+        long total = articles.size();
+        long offset = (long) page * size;
+
+        List<ArticleResponse> content = articles.values().stream()
+            .sorted(Comparator.comparingLong(Article::getId))
+            .skip(offset)
+            .limit(size)
             .map(ArticleResponse::from)
             .toList();
+
+        return PageResponse.of(content, page, size, total);
     }
 
     ArticleResponse getById(Long id) {

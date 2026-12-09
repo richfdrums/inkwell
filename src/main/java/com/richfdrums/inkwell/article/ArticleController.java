@@ -1,9 +1,13 @@
 package com.richfdrums.inkwell.article;
 
 import java.net.URI;
-import java.util.List;
+import java.util.Objects;
 
+import com.richfdrums.inkwell.config.InkwellProperties;
+import com.richfdrums.inkwell.web.PageResponse;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -12,6 +16,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
@@ -22,15 +27,20 @@ class ArticleController {
     private static final String ID_PATH_MAPPING = "/{id}";
 
     private final ArticleService articleService;
+    private final InkwellProperties properties;
 
-    ArticleController(ArticleService articleService) {
+    ArticleController(ArticleService articleService, InkwellProperties properties) {
         this.articleService = articleService;
+        this.properties = properties;
     }
 
     // GET /api/articles
     @GetMapping
-    List<ArticleResponse> getAllArticles() {
-        return articleService.findAll();
+    PageResponse<ArticleResponse> getAllArticles(
+        @RequestParam(defaultValue = "0") @Min(0) int page,
+        @RequestParam(required = false) @Min(1) @Max(InkwellProperties.MAX_PAGE_SIZE) Integer size) {
+
+        return articleService.findAll(page, Objects.requireNonNullElse(size, properties.defaultPageSize()));
     }
 
     // GET /api/articles/{id}

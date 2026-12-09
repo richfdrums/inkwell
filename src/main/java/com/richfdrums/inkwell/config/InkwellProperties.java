@@ -12,7 +12,9 @@ import org.springframework.validation.annotation.Validated;
 public record InkwellProperties(
         @NotBlank String siteName,
         @DefaultValue("20")
-        @Max(50)
+        @Max(MAX_PAGE_SIZE)
         @Positive
         int defaultPageSize) {
+
+        public static final int MAX_PAGE_SIZE = 50;
 }
