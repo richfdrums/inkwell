@@ -17,13 +17,18 @@ GET {{host}}/actuator/health
     });
 %}
 
-### List articles
+### List articles (first page, default size)
 GET {{host}}/api/articles
 
 > {%
-    client.test("200 with a JSON array", () => {
+    client.test("200 with a page envelope using defaults", () => {
         client.assert(response.status === 200, "Expected 200 but got " + response.status);
-        client.assert(Array.isArray(response.body), "Expected a JSON array");
+        client.assert(Array.isArray(response.body.content), "Expected content to be an array");
+        client.assert(response.body.page === 0, "Expected default page 0 but got " + response.body.page);
+        // Default comes from inkwell.default-page-size in application.yml
+        client.assert(response.body.size === 20, "Expected default size 20 but got " + response.body.size);
+        client.assert(typeof response.body.totalElements === "number", "Expected totalElements");
+        client.assert(typeof response.body.totalPages === "number", "Expected totalPages");
     });
 %}
 
@@ -131,5 +136,145 @@ DELETE {{host}}/api/articles/{{articleId}}
 > {%
     client.test("404 after deletion", () => {
         client.assert(response.status === 404, "Expected 404 but got " + response.status);
+    });
+%}
+
+### Pagination: create article A
+# ───────────── Pagination ─────────────
+# Creates three articles, checks paging against them, then deletes them.
+# Assertions are relative to totalElements, so leftover articles from earlier runs don't break them.
+POST {{host}}/api/articles
+Content-Type: application/json
+
+{ "title": "Paging A", "body": "First of three." }
+
+> {% client.global.set("pageA", response.body.id); %}
+
+### Pagination: create article B
+POST {{host}}/api/articles
+Content-Type: application/json
+
+{ "title": "Paging B", "body": "Second of three." }
+
+> {% client.global.set("pageB", response.body.id); %}
+
+### Pagination: create article C
+POST {{host}}/api/articles
+Content-Type: application/json
+
+{ "title": "Paging C", "body": "Third of three." }
+
+> {%
+    client.global.set("pageC", response.body.id);
+    client.test("Setup: 201 for all three", () => {
+        client.assert(response.status === 201, "Expected 201 but got " + response.status);
+    });
+%}
+
+### Pagination: page of 2 has 2 items and consistent totals
+GET {{host}}/api/articles?page=0&size=2
+
+> {%
+    client.test("page=0&size=2", () => {
+        const b = response.body;
+        client.assert(response.status === 200, "Expected 200 but got " + response.status);
+        client.assert(b.page === 0 && b.size === 2, "Expected page 0, size 2 echoed back");
+        client.assert(b.content.length === 2, "Expected 2 items but got " + b.content.length);
+        client.assert(b.totalElements >= 3, "Expected at least 3 articles");
+        client.assert(b.totalPages === Math.ceil(b.totalElements / 2), "totalPages doesn't match totalElements/size");
+        client.global.set("pageTotal", b.totalElements);
+    });
+%}
+
+### Pagination: results are ordered by id
+GET {{host}}/api/articles?page=0&size=50
+
+> {%
+    client.test("ids ascending", () => {
+        const ids = response.body.content.map(a => a.id);
+        for (let i = 1; i < ids.length; i++) {
+            client.assert(ids[i] > ids[i - 1], "Not sorted by id: " + ids.join(","));
+        }
+    });
+%}
+
+### Pagination: one page past the end is empty (not 404)
+GET {{host}}/api/articles?page={{pageTotal}}&size=1
+
+> {%
+    // page = totalElements is one past the end (0-based), so this checks the empty page
+    client.test("page past the end is empty, not 404", () => {
+        const b = response.body;
+        client.assert(response.status === 200, "Expected 200 but got " + response.status);
+        client.assert(b.content.length === 0, "Expected empty content but got " + b.content.length);
+        client.assert(b.totalElements === Number(client.global.get("pageTotal")), "totalElements changed");
+    });
+%}
+
+### Pagination: the final non-empty page of size 1
+< {%
+    request.variables.set("lastPage", String(Number(client.global.get("pageTotal")) - 1));
+%}
+GET {{host}}/api/articles?page={{lastPage}}&size=1
+
+> {%
+    client.test("last page contains article C", () => {
+        const b = response.body;
+        client.assert(response.status === 200, "Expected 200 but got " + response.status);
+        client.assert(b.content.length === 1, "Expected 1 item but got " + b.content.length);
+        client.assert(String(b.content[0].id) === String(client.global.get("pageC")),
+            "Expected article C (" + client.global.get("pageC") + ") but got " + b.content[0].id);
+    });
+%}
+
+### Pagination: negative page is rejected
+GET {{host}}/api/articles?page=-1
+
+> {%
+    client.test("400 problem+json for page=-1", () => {
+        client.assert(response.status === 400, "Expected 400 but got " + response.status);
+        client.assert(response.headers.valueOf("Content-Type").startsWith("application/problem+json"), "Expected problem+json");
+    });
+%}
+
+### Pagination: size 0 is rejected
+GET {{host}}/api/articles?size=0
+
+> {%
+    client.test("400 for size=0", () => {
+        client.assert(response.status === 400, "Expected 400 but got " + response.status);
+    });
+%}
+
+### Pagination: size above the maximum (50) is rejected
+GET {{host}}/api/articles?size=51
+
+> {%
+    client.test("400 for size=51", () => {
+        client.assert(response.status === 400, "Expected 400 but got " + response.status);
+    });
+%}
+
+### Pagination: non-numeric size is rejected
+GET {{host}}/api/articles?size=abc
+
+> {%
+    client.test("400 for size=abc", () => {
+        client.assert(response.status === 400, "Expected 400 but got " + response.status);
+    });
+%}
+
+### Pagination: clean up article A
+DELETE {{host}}/api/articles/{{pageA}}
+
+### Pagination: clean up article B
+DELETE {{host}}/api/articles/{{pageB}}
+
+### Pagination: clean up article C
+DELETE {{host}}/api/articles/{{pageC}}
+
+> {%
+    client.test("cleanup 204", () => {
+        client.assert(response.status === 204, "Expected 204 but got " + response.status);
     });
 %}
